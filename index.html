@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image Classifier</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0f1117; color: #e0e0e0; font-family: Arial, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 40px 20px; }
+  h1 { font-size: 1.8rem; font-weight: 700; color: #fff; margin-bottom: 6px; }
+  .subtitle { color: #888; font-size: 0.9rem; margin-bottom: 40px; }
+  .container { width: 100%; max-width: 700px; }
+  .dropzone { border: 2px dashed #2a2d3e; border-radius: 16px; padding: 50px 20px; text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s; background: #1a1d2e; margin-bottom: 24px; }
+  .dropzone:hover, .dropzone.dragging { border-color: #3b82f6; background: #1e2340; }
+  .dropzone p { color: #888; font-size: 0.9rem; margin-top: 10px; }
+  .dropzone .icon { font-size: 2.5rem; }
+  .dropzone input { display: none; }
+  .preview-section { display: none; margin-bottom: 24px; }
+  .preview-section img { width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px; border: 1px solid #2a2d3e; }
+  .btn { background: #3b82f6; color: #fff; border: none; border-radius: 10px; padding: 12px 28px; font-size: 0.95rem; cursor: pointer; font-weight: 600; width: 100%; margin-bottom: 24px; transition: background 0.2s; }
+  .btn:hover { background: #2563eb; }
+  .btn:disabled { background: #2a2d3e; color: #666; cursor: not-allowed; }
+  .results { display: none; background: #1a1d2e; border-radius: 16px; padding: 24px; border: 1px solid #2a2d3e; }
+  .results h2 { font-size: 1rem; color: #ccc; margin-bottom: 16px; font-weight: 600; }
+  .result-item { margin-bottom: 12px; }
+  .result-label { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .result-label span { font-size: 0.85rem; }
+  .result-label .pct { color: #3b82f6; font-weight: 600; }
+  .bar-bg { background: #0f1117; border-radius: 4px; height: 8px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 4px; background: linear-gradient(90deg, #3b82f6, #60a5fa); transition: width 0.6s ease; }
+  .top-result { background: #0f1117; border-radius: 10px; padding: 16px; margin-bottom: 16px; text-align: center; border: 1px solid #2a2d3e; }
+  .top-result .label { font-size: 1.3rem; font-weight: 700; color: #fff; text-transform: capitalize; }
+  .top-result .conf { font-size: 0.85rem; color: #4ade80; margin-top: 4px; }
+  .loading { display: none; text-align: center; padding: 20px; color: #888; font-size: 0.9rem; }
+  .spinner { width: 32px; height: 32px; border: 3px solid #2a2d3e; border-top-color: #3b82f6; border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .reset-btn { background: none; border: 1px solid #2a2d3e; color: #888; border-radius: 8px; padding: 8px 16px; font-size: 0.8rem; cursor: pointer; margin-top: 16px; width: 100%; }
+  .reset-btn:hover { border-color: #3b82f6; color: #3b82f6; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>🔍 Image Classifier</h1>
+  <p class="subtitle">Upload any image and get AI-powered predictions using MobileNetV2</p>
+
+  <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+    <div class="icon">📷</div>
+    <p>Drag & drop an image here or click to browse</p>
+    <p style="font-size:0.75rem;margin-top:6px;">Supports JPG, PNG, WEBP</p>
+    <input type="file" id="fileInput" accept="image/*">
+  </div>
+
+  <div class="preview-section" id="previewSection">
+    <img id="previewImg" src="" alt="Preview">
+  </div>
+
+  <button class="btn" id="classifyBtn" disabled onclick="classify()">Classify Image</button>
+
+  <div class="loading" id="loading">
+    <div class="spinner"></div>
+    Analysing image...
+  </div>
+
+  <div class="results" id="results">
+    <div class="top-result" id="topResult"></div>
+    <h2>Top 5 Predictions</h2>
+    <div id="resultBars"></div>
+    <button class="reset-btn" onclick="reset()">Upload another image</button>
+  </div>
+</div>
+
+<script>
+  let selectedFile = null;
+
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+
+  dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragging'); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragging'));
+  dropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropzone.classList.remove('dragging');
+    const file = e.dataTransfer.files[0];
+    if (file && file.type.startsWith('image/')) handleFile(file);
+  });
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) handleFile(fileInput.files[0]);
+  });
+
+  function handleFile(file) {
+    selectedFile = file;
+    const reader = new FileReader();
+    reader.onload = e => {
+      document.getElementById('previewImg').src = e.target.result;
+      document.getElementById('previewSection').style.display = 'block';
+      document.getElementById('classifyBtn').disabled = false;
+      document.getElementById('results').style.display = 'none';
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function classify() {
+    if (!selectedFile) return;
+    document.getElementById('loading').style.display = 'block';
+    document.getElementById('results').style.display = 'none';
+    document.getElementById('classifyBtn').disabled = true;
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+      const res = await fetch('http://localhost:8000/classify', { method: 'POST', body: formData });
+      const data = await res.json();
+      showResults(data.predictions);
+    } catch (err) {
+      alert('Error connecting to backend. Make sure the server is running on port 8000.');
+    }
+
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('classifyBtn').disabled = false;
+  }
+
+  function showResults(predictions) {
+    const top = predictions[0];
+    document.getElementById('topResult').innerHTML = `
+      <div class="label">${top.label}</div>
+      <div class="conf">${top.confidence.toFixed(1)}% confidence</div>
+    `;
+
+    const bars = document.getElementById('resultBars');
+    bars.innerHTML = predictions.map(p => `
+      <div class="result-item">
+        <div class="result-label">
+          <span>${p.label}</span>
+          <span class="pct">${p.confidence.toFixed(1)}%</span>
+        </div>
+        <div class="bar-bg">
+          <div class="bar-fill" style="width: ${Math.min(p.confidence, 100)}%"></div>
+        </div>
+      </div>
+    `).join('');
+
+    document.getElementById('results').style.display = 'block';
+  }
+
+  function reset() {
+    selectedFile = null;
+    document.getElementById('previewSection').style.display = 'none';
+    document.getElementById('results').style.display = 'none';
+    document.getElementById('classifyBtn').disabled = true;
+    document.getElementById('previewImg').src = '';
+    fileInput.value = '';
+  }
+</script>
+</body>
+</html>
